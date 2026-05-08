@@ -24,22 +24,17 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.aot.DisabledInAotMode;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
-import static org.hamcrest.Matchers.empty;
-import static org.hamcrest.Matchers.greaterThan;
-import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.hasProperty;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
-import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -47,7 +42,9 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Test class for {@link OwnerController}
@@ -89,7 +86,6 @@ class OwnerControllerTests {
 
 	@BeforeEach
 	void setup() {
-
 		Owner george = george();
 		given(this.owners.findByLastNameStartingWith(eq("Franklin"), any(Pageable.class)))
 			.willReturn(new PageImpl<>(List.of(george)));
@@ -98,154 +94,103 @@ class OwnerControllerTests {
 		Visit visit = new Visit();
 		visit.setDate(LocalDate.now());
 		george.getPet("Max").getVisits().add(visit);
-
 	}
 
 	@Test
-	void initCreationForm() throws Exception {
-		mockMvc.perform(get("/owners/new"))
-			.andExpect(status().isOk())
-			.andExpect(model().attributeExists("owner"))
-			.andExpect(view().name("owners/createOrUpdateOwnerForm"));
-	}
-
-	@Test
-	void processCreationFormSuccess() throws Exception {
-		mockMvc
-			.perform(post("/owners/new").param("firstName", "Joe")
-				.param("lastName", "Bloggs")
-				.param("address", "123 Caramel Street")
-				.param("city", "London")
-				.param("telephone", "1316761638"))
-			.andExpect(status().is3xxRedirection());
-	}
-
-	@Test
-	void processCreationFormHasErrors() throws Exception {
-		mockMvc
-			.perform(post("/owners/new").param("firstName", "Joe").param("lastName", "Bloggs").param("city", "London"))
-			.andExpect(status().isOk())
-			.andExpect(model().attributeHasErrors("owner"))
-			.andExpect(model().attributeHasFieldErrors("owner", "address"))
-			.andExpect(model().attributeHasFieldErrors("owner", "telephone"))
-			.andExpect(view().name("owners/createOrUpdateOwnerForm"));
-	}
-
-	@Test
-	void initFindForm() throws Exception {
-		mockMvc.perform(get("/owners/find"))
-			.andExpect(status().isOk())
-			.andExpect(model().attributeExists("owner"))
-			.andExpect(view().name("owners/findOwners"));
-	}
-
-	@Test
-	void processFindFormSuccess() throws Exception {
+	void listOwnersSuccess() throws Exception {
 		Page<Owner> tasks = new PageImpl<>(List.of(george(), new Owner()));
 		when(this.owners.findByLastNameStartingWith(anyString(), any(Pageable.class))).thenReturn(tasks);
-		mockMvc.perform(get("/owners?page=1")).andExpect(status().isOk()).andExpect(view().name("owners/ownersList"));
+		mockMvc.perform(get("/api/owners?page=1"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.owners", hasSize(2)))
+			.andExpect(jsonPath("$.currentPage", is(1)));
 	}
 
 	@Test
-	void processFindFormByLastName() throws Exception {
+	void listOwnersByLastName() throws Exception {
 		Page<Owner> tasks = new PageImpl<>(List.of(george()));
 		when(this.owners.findByLastNameStartingWith(eq("Franklin"), any(Pageable.class))).thenReturn(tasks);
-		mockMvc.perform(get("/owners?page=1").param("lastName", "Franklin"))
-			.andExpect(status().is3xxRedirection())
-			.andExpect(view().name("redirect:/owners/" + TEST_OWNER_ID));
+		mockMvc.perform(get("/api/owners?page=1&lastName=Franklin"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.owners", hasSize(1)))
+			.andExpect(jsonPath("$.owners[0].lastName", is("Franklin")));
 	}
 
 	@Test
-	void processFindFormNoOwnersFound() throws Exception {
+	void listOwnersNoResults() throws Exception {
 		Page<Owner> tasks = new PageImpl<>(List.of());
-		when(this.owners.findByLastNameStartingWith(eq("Unknown Surname"), any(Pageable.class))).thenReturn(tasks);
-		mockMvc.perform(get("/owners?page=1").param("lastName", "Unknown Surname"))
+		when(this.owners.findByLastNameStartingWith(eq("Unknown"), any(Pageable.class))).thenReturn(tasks);
+		mockMvc.perform(get("/api/owners?page=1&lastName=Unknown"))
 			.andExpect(status().isOk())
-			.andExpect(model().attributeHasFieldErrors("owner", "lastName"))
-			.andExpect(model().attributeHasFieldErrorCode("owner", "lastName", "notFound"))
-			.andExpect(view().name("owners/findOwners"));
-
+			.andExpect(jsonPath("$.owners", hasSize(0)))
+			.andExpect(jsonPath("$.totalElements", is(0)));
 	}
 
 	@Test
-	void initUpdateOwnerForm() throws Exception {
-		mockMvc.perform(get("/owners/{ownerId}/edit", TEST_OWNER_ID))
+	void getOwnerSuccess() throws Exception {
+		mockMvc.perform(get("/api/owners/{ownerId}", TEST_OWNER_ID))
 			.andExpect(status().isOk())
-			.andExpect(model().attributeExists("owner"))
-			.andExpect(model().attribute("owner", hasProperty("lastName", is("Franklin"))))
-			.andExpect(model().attribute("owner", hasProperty("firstName", is("George"))))
-			.andExpect(model().attribute("owner", hasProperty("address", is("110 W. Liberty St."))))
-			.andExpect(model().attribute("owner", hasProperty("city", is("Madison"))))
-			.andExpect(model().attribute("owner", hasProperty("telephone", is("6085551023"))))
-			.andExpect(view().name("owners/createOrUpdateOwnerForm"));
+			.andExpect(jsonPath("$.lastName", is("Franklin")))
+			.andExpect(jsonPath("$.firstName", is("George")))
+			.andExpect(jsonPath("$.address", is("110 W. Liberty St.")))
+			.andExpect(jsonPath("$.city", is("Madison")))
+			.andExpect(jsonPath("$.telephone", is("6085551023")));
 	}
 
 	@Test
-	void processUpdateOwnerFormSuccess() throws Exception {
+	void getOwnerNotFound() throws Exception {
+		when(this.owners.findById(99)).thenReturn(Optional.empty());
+		mockMvc.perform(get("/api/owners/{ownerId}", 99)).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void createOwnerSuccess() throws Exception {
+		String json = "{\"firstName\":\"Joe\",\"lastName\":\"Bloggs\","
+				+ "\"address\":\"123 Caramel Street\",\"city\":\"London\"," + "\"telephone\":\"1316761638\"}";
+
+		mockMvc.perform(post("/api/owners").contentType(MediaType.APPLICATION_JSON).content(json))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.firstName", is("Joe")))
+			.andExpect(jsonPath("$.lastName", is("Bloggs")));
+	}
+
+	@Test
+	void createOwnerValidationError() throws Exception {
+		String json = "{\"firstName\":\"Joe\",\"lastName\":\"Bloggs\",\"city\":\"London\"}";
+
+		mockMvc.perform(post("/api/owners").contentType(MediaType.APPLICATION_JSON).content(json))
+			.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void updateOwnerSuccess() throws Exception {
+		String json = "{\"firstName\":\"Joe\",\"lastName\":\"Bloggs\","
+				+ "\"address\":\"123 Caramel Street\",\"city\":\"London\"," + "\"telephone\":\"1616291589\"}";
+
 		mockMvc
-			.perform(post("/owners/{ownerId}/edit", TEST_OWNER_ID).param("firstName", "Joe")
-				.param("lastName", "Bloggs")
-				.param("address", "123 Caramel Street")
-				.param("city", "London")
-				.param("telephone", "1616291589"))
-			.andExpect(status().is3xxRedirection())
-			.andExpect(view().name("redirect:/owners/{ownerId}"));
+			.perform(put("/api/owners/{ownerId}", TEST_OWNER_ID).contentType(MediaType.APPLICATION_JSON).content(json))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.firstName", is("Joe")))
+			.andExpect(jsonPath("$.lastName", is("Bloggs")));
 	}
 
 	@Test
-	void processUpdateOwnerFormUnchangedSuccess() throws Exception {
-		mockMvc.perform(post("/owners/{ownerId}/edit", TEST_OWNER_ID))
-			.andExpect(status().is3xxRedirection())
-			.andExpect(view().name("redirect:/owners/{ownerId}"));
+	void updateOwnerNotFound() throws Exception {
+		String json = "{\"firstName\":\"Joe\",\"lastName\":\"Bloggs\","
+				+ "\"address\":\"123 Caramel Street\",\"city\":\"London\"," + "\"telephone\":\"1616291589\"}";
+
+		when(this.owners.findById(99)).thenReturn(Optional.empty());
+		mockMvc.perform(put("/api/owners/{ownerId}", 99).contentType(MediaType.APPLICATION_JSON).content(json))
+			.andExpect(status().isNotFound());
 	}
 
 	@Test
-	void processUpdateOwnerFormHasErrors() throws Exception {
+	void updateOwnerValidationError() throws Exception {
+		String json = "{\"firstName\":\"Joe\",\"lastName\":\"Bloggs\"}";
+
 		mockMvc
-			.perform(post("/owners/{ownerId}/edit", TEST_OWNER_ID).param("firstName", "Joe")
-				.param("lastName", "Bloggs")
-				.param("address", "")
-				.param("telephone", ""))
-			.andExpect(status().isOk())
-			.andExpect(model().attributeHasErrors("owner"))
-			.andExpect(model().attributeHasFieldErrors("owner", "address"))
-			.andExpect(model().attributeHasFieldErrors("owner", "telephone"))
-			.andExpect(view().name("owners/createOrUpdateOwnerForm"));
-	}
-
-	@Test
-	void showOwner() throws Exception {
-		mockMvc.perform(get("/owners/{ownerId}", TEST_OWNER_ID))
-			.andExpect(status().isOk())
-			.andExpect(model().attribute("owner", hasProperty("lastName", is("Franklin"))))
-			.andExpect(model().attribute("owner", hasProperty("firstName", is("George"))))
-			.andExpect(model().attribute("owner", hasProperty("address", is("110 W. Liberty St."))))
-			.andExpect(model().attribute("owner", hasProperty("city", is("Madison"))))
-			.andExpect(model().attribute("owner", hasProperty("telephone", is("6085551023"))))
-			.andExpect(model().attribute("owner", hasProperty("pets", not(empty()))))
-			.andExpect(model().attribute("owner",
-					hasProperty("pets", hasItem(hasProperty("visits", hasSize(greaterThan(0)))))))
-			.andExpect(view().name("owners/ownerDetails"));
-	}
-
-	@Test
-	void processUpdateOwnerFormWithIdMismatch() throws Exception {
-		int pathOwnerId = 1;
-
-		Owner owner = new Owner();
-		owner.setId(2);
-		owner.setFirstName("John");
-		owner.setLastName("Doe");
-		owner.setAddress("Center Street");
-		owner.setCity("New York");
-		owner.setTelephone("0123456789");
-
-		when(owners.findById(pathOwnerId)).thenReturn(Optional.of(owner));
-
-		mockMvc.perform(MockMvcRequestBuilders.post("/owners/{ownerId}/edit", pathOwnerId).flashAttr("owner", owner))
-			.andExpect(status().is3xxRedirection())
-			.andExpect(redirectedUrl("/owners/" + pathOwnerId + "/edit"))
-			.andExpect(flash().attributeExists("error"));
+			.perform(put("/api/owners/{ownerId}", TEST_OWNER_ID).contentType(MediaType.APPLICATION_JSON).content(json))
+			.andExpect(status().isBadRequest());
 	}
 
 }
